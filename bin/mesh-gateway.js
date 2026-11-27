@@ -10,7 +10,11 @@ const { loadConfig } = require('../src/config');
 const { createBridgeClient } = require('../src/bridgeClient');
 const { createGateway } = require('../src/gateway');
 
+const VERSION = '0.1.0';   // kept equal to package.json by scripts/build-executable.mjs and the release workflow
+
 function main() {
+  if (process.argv[2] === '--version') { console.log(VERSION); return; }
+  if (process.argv[2] === '--help' || process.argv[2] === '-h') { console.log('Usage: MESH_GATEWAY_API_KEY=<key> mesh-gateway [config.json]\nSends SOS calls, messages and positions from a mesh radio network to the StageRage Crew Control Bridge. See README.md.'); return; }
   const file = process.argv[2] || 'config.json';
   let config;
   try { config = loadConfig(file); } catch (error) { console.error(error.message); process.exit(2); }

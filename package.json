@@ -5,15 +5,30 @@
   "license": "GPL-3.0-only",
   "private": true,
   "main": "src/gateway.js",
-  "bin": { "mesh-gateway": "bin/mesh-gateway.js" },
-  "files": ["bin/", "src/", "config.example.json", "README.md", "LICENSE"],
-  "engines": { "node": ">=22" },
+  "bin": {
+    "mesh-gateway": "bin/mesh-gateway.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node bin/mesh-gateway.js config.json",
     "test": "node --test test/*.test.js",
-    "check": "node --check bin/mesh-gateway.js && node --check src/gateway.js && node --check src/mapping.js && node --check src/config.js && node --check src/bridgeClient.js"
+    "check": "node --check bin/mesh-gateway.js && node --check src/gateway.js && node --check src/mapping.js && node --check src/config.js && node --check src/bridgeClient.js",
+    "build": "node scripts/build-executable.mjs"
   },
   "dependencies": {
     "mqtt": "5.16.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6"
   }
 }

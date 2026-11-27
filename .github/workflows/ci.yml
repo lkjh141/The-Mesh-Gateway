@@ -1,7 +1,8 @@
 name: CI
 
-# Every push and pull request: the tests on the supported Node versions, a dependency audit, a check that the package holds only what it should,
-# and a secret scan of the commits. Actions are pinned to commit SHAs (the same versions StageRage uses), and the job has no write permissions.
+# Every pull request and every push to main runs the same checks: the tests on the supported Node versions, a dependency audit, a check that the
+# package holds only what it should, a build of the program for all five desktop platforms on their own machines (each must start and print its
+# version), and a secret scan of the history. Actions are pinned to commit SHAs (the same versions StageRage uses), and the job has no write permissions.
 on:
   push:
     branches: [main]
@@ -39,6 +40,32 @@ jobs:
       - name: The package holds only the program
         run: bash scripts/check-package.sh
 
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows,     runner: windows-latest }
+          - { platform: macos,       runner: macos-latest }
+          - { platform: macos-intel, runner: macos-15-intel }
+          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: esbuild's own binary for this machine (its install step was skipped above)
+        run: node node_modules/esbuild/install.js
+      - run: node scripts/build-executable.mjs ${{ matrix.platform }}
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
@@ -60,4 +87,5 @@ jobs:
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
       - name: Scan the whole history
-        run: "$RUNNER_TEMP/gitleaks" detect --source . --redact --no-banner --exit-code 1
+        run: |
+          "$RUNNER_TEMP/gitleaks" detect --source . --redact --no-banner --exit-code 1

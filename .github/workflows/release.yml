@@ -1,25 +1,28 @@
 name: Release
 
-# On a version tag (v1.2.3): test, pack, and publish the package where stagerage.online serves it
-# (https://stagerage.online/api/downloads/mesh-gateway sends people to the newest). The package is also attached to a GitHub release here.
-# Secrets used, by name only: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID (the same storage the StageRage Bridges publish to).
+# On a version tag (v1.2.3) that matches package.json, or by hand: test, build the program for all five desktop platforms on their own machines, and
+# publish them with the source package where stagerage.online serves them:
+#   https://stagerage.online/api/downloads/mesh-gateway-windows | -macos | -macos-intel | -linux | -linux-arm64   (the program, Node.js inside)
+#   https://stagerage.online/api/downloads/mesh-gateway                                                         (the source package, as GPL-3.0 requires)
+# Storage: the bucket the StageRage Bridges publish to, releases/mesh-gateway/. Secrets, by name only: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID.
+# Optional macOS signing: MAC_SIGN_IDENTITY with the certificate in the runner's keychain; without it the macOS files are signed ad hoc.
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Pack and publish
+  verify:
+    name: Verify
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,25 +39,74 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: test "v$(node -p "require('./package.json').version")" = "$TAG"
-      - name: Pack
+      - name: Source package
         run: |
           set -euo pipefail
           bash scripts/check-package.sh
           npm pack --silent > packed.txt
-          file="$(cat packed.txt)"
-          sha256sum "$file" | cut -d' ' -f1 > sha256.txt
-          node -e "const fs=require('fs');fs.writeFileSync('latest.json',JSON.stringify({version:require('./package.json').version,file:process.argv[1],sha256:fs.readFileSync('sha256.txt','utf8').trim(),node:'>=22'},null,2)+'\n')" "$file"
-          echo "FILE=$file" >> "$GITHUB_ENV"
+          mkdir -p out && mv "$(cat packed.txt)" out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: out/
+          retention-days: 7
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: windows,     runner: windows-latest }
+          - { platform: macos,       runner: macos-latest }
+          - { platform: macos-intel, runner: macos-15-intel }
+          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/esbuild/install.js
+      - run: node scripts/build-executable.mjs ${{ matrix.platform }}
+        env:
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: dist/
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: artifacts
       - name: Publish to the StageRage release storage
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        run: bash scripts/publish.sh "$FILE"
+        run: bash scripts/publish.sh artifacts
       - name: GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" "$FILE" latest.json --title "$TAG" --notes "Install: see README. SHA-256 $(cat sha256.txt)"
+        run: gh release create "$TAG" artifacts/source/*.tgz artifacts/build-*/mesh-gateway-* latest.json --title "$TAG" --notes-file release-notes.md

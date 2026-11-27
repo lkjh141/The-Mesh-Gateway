@@ -15,14 +15,28 @@ Nothing goes to the internet. The gateway talks to the broker on the computer an
 
 ## What you need
 
-- **Node.js 22 or later** on the computer that runs the gateway (Windows, macOS or Linux).
+- A computer at the venue: Windows 10 or later (64-bit), macOS (Apple Silicon or Intel), or Linux (x86-64 or ARM64). Nothing else to install: the program
+  has Node.js inside.
 - **A mesh node with MQTT JSON output on**, publishing to a broker the computer can reach (for example Mosquitto on the same computer, `mqtt://127.0.0.1:1883`).
 - **The StageRage Crew Control Bridge** with a session open, on the same network.
 
 ## Set it up
 
-1. **Download** the newest package from <https://stagerage.online/api/downloads/mesh-gateway>, or from this repository's Releases. Unpack it:
-   `tar -xzf the-mesh-gateway-*.tgz && cd package && npm ci --omit=dev --ignore-scripts`
+1. **Download** the program for your computer. It is one file:
+
+   | Computer | Download |
+   | --- | --- |
+   | Windows 10 or later, 64-bit | <https://stagerage.online/api/downloads/mesh-gateway-windows> |
+   | macOS, Apple Silicon (M1 and later) | <https://stagerage.online/api/downloads/mesh-gateway-macos> |
+   | macOS, Intel | <https://stagerage.online/api/downloads/mesh-gateway-macos-intel> |
+   | Linux, x86-64 | <https://stagerage.online/api/downloads/mesh-gateway-linux> |
+   | Linux, ARM64 (for example a Raspberry Pi 4 or 5 with a 64-bit system) | <https://stagerage.online/api/downloads/mesh-gateway-linux-arm64> |
+
+   - On macOS and Linux, make it runnable: `chmod +x mesh-gateway-*`.
+   - On macOS the first start may be blocked as "from an unidentified developer" until the builds are signed with a Developer ID. Allow it once in System
+     Settings, Privacy & Security.
+   - Windows SmartScreen may ask once; choose *More info*, then *Run anyway*.
+   - The source code of every release is at <https://stagerage.online/api/downloads/mesh-gateway> (GPL-3.0 gives you the right to it).
 2. **In the Bridge window, under Other programs:**
    - turn other programs on;
    - make a key with the **device** permission, and copy it once (it is shown only then);
@@ -32,9 +46,9 @@ Nothing goes to the internet. The gateway talks to the broker on the computer an
    which mesh node (`!` and 8 hex digits, as the node shows it) is which device on the Bridge.
 4. **Start it**, with the key in the environment only (never in a file):
    ```sh
-   MESH_GATEWAY_API_KEY='<the key from the Bridge>' node bin/mesh-gateway.js config.json
+   MESH_GATEWAY_API_KEY='<the key from the Bridge>' ./mesh-gateway-linux config.json
    ```
-   On Windows PowerShell: `$env:MESH_GATEWAY_API_KEY='<key>'; node bin/mesh-gateway.js config.json`.
+   On Windows PowerShell: `$env:MESH_GATEWAY_API_KEY='<key>'; .\mesh-gateway-windows.exe config.json`. `--version` prints the version.
 
 Every minute it prints how many messages it received, sent, ignored and refused. A wrong setting stops it at once with one sentence that says what to fix.
 
@@ -62,10 +76,18 @@ See [SECURITY.md](SECURITY.md) to report a problem.
 npm ci
 npm test          # the rules, the queue, the config check, and TLS against a real local server
 npm run check     # syntax
+npm run build -- linux   # the one-file program for this computer (windows, macos, macos-intel, linux or linux-arm64), into dist/
 ```
 
-CI runs the tests on Node 22 and 24, audits the dependency, checks the package holds only the program, and scans every commit for secrets. A tag `vX.Y.Z`
-that matches `package.json` publishes a release (see [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+**On every pull request and every push to `main`, CI:**
+- runs the tests on Node 22 and 24;
+- audits the dependency;
+- checks that the package holds only the program;
+- builds the program for all five platforms on their own machines, and each build must start;
+- scans the history for secrets.
+
+**Releases:** a tag `vX.Y.Z` that matches `package.json` builds the five programs and the source package, and publishes them
+([`.github/workflows/release.yml`](.github/workflows/release.yml)). The download links above then serve the new version.
 
 ## Licence
 
