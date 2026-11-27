@@ -84,7 +84,12 @@ npm run build -- linux   # the one-file program for this computer (windows, maco
 - audits the dependency;
 - checks that the package holds only the program;
 - builds the program for all five platforms on their own machines, and each build must start;
-- scans the history for secrets.
+- scans the history for secrets (gitleaks).
+
+**The Security workflow, on every pull request and every push to `main`, and weekly:**
+- CodeQL on the code and on the workflows, with the security-and-quality queries;
+- dependency review on pull requests: a dependency with a known vulnerability, or a licence that does not fit GPL-3.0, is refused;
+- actionlint and shellcheck on the workflows and scripts.
 
 **Releases:** a tag `vX.Y.Z` that matches `package.json` builds the five programs and the source package, and publishes them
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)). The download links above then serve the new version.

@@ -1,0 +1,85 @@
+name: Security
+
+# Security and code quality on every pull request and every push to main, and once a week for advisories published since:
+#   CodeQL           the code (JavaScript) and the workflows, with the security-and-quality queries: vulnerabilities and code-quality problems
+#   Dependency review on a pull request: refuses a new or changed dependency with a known vulnerability (moderate and up) or a licence that does not fit GPL-3.0
+#   Workflow lint    actionlint (structure, expressions) and shellcheck (the scripts), as pinned, checksum-verified releases
+# The secret scan (gitleaks) runs in CI. Actions are pinned to commit SHAs, the same versions StageRage uses.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          category: /language:${{ matrix.language }}
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: moderate
+          # licences that may be combined with GPL-3.0 software
+          allow-licenses: MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, CC0-1.0, Unlicense, GPL-3.0-only, GPL-3.0-or-later, LGPL-3.0-only, LGPL-3.0-or-later, Python-2.0, BlueOak-1.0.0
+
+  workflow-lint:
+    name: Workflow and shell lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned actionlint v1.7.12 and shellcheck v0.11.0
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/lint-tools"; mkdir -p "$tools"
+          curl -fsSL --retry 3 -o "$tools/actionlint.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 3 -o "$tools/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "$ACTIONLINT_SHA256  $tools/actionlint.tgz" | sha256sum --check --strict
+          echo "$SHELLCHECK_SHA256  $tools/shellcheck.tar.xz" | sha256sum --check --strict
+          tar -xzf "$tools/actionlint.tgz" -C "$tools" actionlint
+          tar -xJf "$tools/shellcheck.tar.xz" -C "$tools" --strip-components=1 shellcheck-v0.11.0/shellcheck
+          echo "$tools" >> "$GITHUB_PATH"
+      - run: actionlint -shellcheck= .github/workflows/*.yml
+      - run: shellcheck -S error scripts/*.sh
