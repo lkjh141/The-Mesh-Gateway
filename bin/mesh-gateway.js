@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+'use strict';
+
+// Starts the gateway: reads the config file, connects to the mesh node's MQTT broker, and sends its messages to the Crew Control Bridge.
+//   MESH_GATEWAY_API_KEY=... mesh-gateway ./config.json
+// Stops cleanly on Ctrl-C (SIGINT) or SIGTERM. Prints a one-line count every minute.
+
+const mqtt = require('mqtt');
+const { loadConfig } = require('../src/config');
+const { createBridgeClient } = require('../src/bridgeClient');
+const { createGateway } = require('../src/gateway');
+
+function main() {
+  const file = process.argv[2] || 'config.json';
+  let config;
+  try { config = loadConfig(file); } catch (error) { console.error(error.message); process.exit(2); }
+  const gateway = createGateway({ config, client: createBridgeClient(config.bridge, config.apiKey) });
+  const broker = mqtt.connect(config.mqtt.url, { reconnectPeriod: 5000, connectTimeout: 10_000, clean: true });
+  broker.on('connect', () => { console.log(`Connected to the mesh broker. Listening on ${config.mqtt.topic} for ${Object.keys(config.nodes).length} node(s); sending to the Bridge at ${config.bridge.url}.`); broker.subscribe(config.mqtt.topic, { qos: 0 }); });
+  broker.on('error', error => console.warn(`Mesh broker: ${error.message}`));
+  broker.on('message', (_topic, payload) => gateway.onMessage(payload));
+  const tick = setInterval(() => { const s = gateway.stats(); console.log(`received ${s.received}, sent ${s.sent}, ignored ${s.ignored}, refused ${s.refused}, dropped ${s.dropped}, waiting ${s.waiting}`); if (s.stopped) shutdown(1); }, 60_000);
+  tick.unref();
+  function shutdown(code = 0) { clearInterval(tick); gateway.stop(); broker.end(true, () => process.exit(code)); }
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+}
+
+main();

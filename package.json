@@ -1,0 +1,19 @@
+{
+  "name": "the-mesh-gateway",
+  "version": "0.1.0",
+  "description": "Sends SOS calls, messages and positions from a mesh radio network to the StageRage Crew Control Bridge on the venue network.",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "src/gateway.js",
+  "bin": { "mesh-gateway": "bin/mesh-gateway.js" },
+  "files": ["bin/", "src/", "config.example.json", "README.md", "LICENSE"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node bin/mesh-gateway.js config.json",
+    "test": "node --test test/*.test.js",
+    "check": "node --check bin/mesh-gateway.js && node --check src/gateway.js && node --check src/mapping.js && node --check src/config.js && node --check src/bridgeClient.js"
+  },
+  "dependencies": {
+    "mqtt": "5.16.1"
+  }
+}

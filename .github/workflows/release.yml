@@ -1,0 +1,60 @@
+name: Release
+
+# On a version tag (v1.2.3): test, pack, and publish the package where stagerage.online serves it
+# (https://stagerage.online/api/downloads/mesh-gateway sends people to the newest). The package is also attached to a GitHub release here.
+# Secrets used, by name only: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID (the same storage the StageRage Bridges publish to).
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Pack and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=moderate
+      - name: The tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "v$(node -p "require('./package.json').version")" = "$TAG"
+      - name: Pack
+        run: |
+          set -euo pipefail
+          bash scripts/check-package.sh
+          npm pack --silent > packed.txt
+          file="$(cat packed.txt)"
+          sha256sum "$file" | cut -d' ' -f1 > sha256.txt
+          node -e "const fs=require('fs');fs.writeFileSync('latest.json',JSON.stringify({version:require('./package.json').version,file:process.argv[1],sha256:fs.readFileSync('sha256.txt','utf8').trim(),node:'>=22'},null,2)+'\n')" "$file"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+      - name: Publish to the StageRage release storage
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: bash scripts/publish.sh "$FILE"
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "$FILE" latest.json --title "$TAG" --notes "Install: see README. SHA-256 $(cat sha256.txt)"

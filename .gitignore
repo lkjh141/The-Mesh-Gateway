@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tgz
+config.json
+*.pem
+.env
+.env.*
