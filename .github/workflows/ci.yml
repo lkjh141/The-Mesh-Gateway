@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly, so a new advisory against a dependency fails the audit without a code change.
+    - cron: '29 4 * * 2'
   workflow_dispatch:
 
 permissions:
@@ -31,6 +34,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
+          package-manager-cache: false
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
       - run: npm run check
@@ -60,6 +64,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
+          package-manager-cache: false
           node-version: '22'
       - run: npm ci --ignore-scripts
       - name: esbuild's own binary for this machine (its install step was skipped above)
