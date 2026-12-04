@@ -25,7 +25,7 @@ repository's `AGENTS.md`; where the two differ, this file wins here.
    token, and a comment says why.
 8. **No scanner, fuzzer or load test runs against any host that is not this process or this runner's loopback address.** The soak and the fuzz touch no network.
 9. **A release is signed, or is published unsigned only through the repository variable `ALLOW_UNSIGNED_RELEASE`.** Nothing reaches the release storage
-   unless every platform passed `verify-built`, and nothing in the release storage is ever deleted by the publish script.
+   unless every platform passed `verify-built`, and nothing in the release storage is ever deleted by the publish script. Old versions are removed only by the separate retention step (`scripts/prune.mjs`, run after the publish step, a dry run unless the repository variable `MESH_RETENTION` is `on`); it keeps the new version and the newest earlier one that is not withdrawn, and deletes only single objects under `releases/mesh-gateway/<x.y.z>/`.
 10. **Name no AI model anywhere in repository content.**
 
 ## Merge process (owner decision, 2026-12-04)

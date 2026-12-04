@@ -192,3 +192,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" artifacts/source/*.tgz artifacts/build-*/mesh-gateway-* latest.json --title "$TAG" --notes-file release-notes.md
+      # Retention (plan 8.3). A step of its own, after the publish step has read every file back and compared it: this step runs only when that step passed, and
+      # scripts/publish.sh itself still never deletes. It keeps the version just published and the newest earlier one, and deletes the older version folders only when
+      # the repository variable MESH_RETENTION is "on"; otherwise it prints what it would delete (dry run).
+      - name: Retention of old releases (dry run unless MESH_RETENTION is on)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          MESH_RETENTION: ${{ vars.MESH_RETENTION }}
+        run: |
+          apply=""
+          if [ "${MESH_RETENTION:-off}" = "on" ]; then apply="--apply"; fi
+          version="$(node -p "require('./package.json').version")"
+          node scripts/prune.mjs --keep "$version" --post-checks passed $apply

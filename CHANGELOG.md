@@ -5,6 +5,7 @@
 - An SOS call is never pushed out of the waiting queue by a newer text: the queue makes room from positions, then texts, and drops an SOS only for a newer SOS when the whole queue is SOS calls. (Before, a text arriving at a full queue with no positions in it removed the oldest waiting item, which could be an SOS.)
 - `mesh-gateway --self-test [config.json]` checks the configuration, the radio link, the Bridge address and the start-up time, and exits 1 on the first failure.
 - The self-update safeguards are built and tested but switched off (`docs/self-update.md`).
+- Release retention (plan 8.3): after a release is published and read back, `scripts/prune.mjs` keeps the new version and the newest earlier one that is not withdrawn, and deletes older `releases/mesh-gateway/<x.y.z>/` folders. It is a dry run until the repository variable `MESH_RETENTION` is `on`, and it never touches the root pointer files or the per-platform latest files.
 - The release verifies each built program on a fresh runner before anything is published, reads every published file back, and signs `latest.json` when the signing key exists.
 
 ## 0.1.0

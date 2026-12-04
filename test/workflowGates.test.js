@@ -81,6 +81,23 @@ test('the release is signed or unsigned only on purpose; nothing is uploaded bef
   assert.ok(publish.indexOf('put latest.json "$base/latest.json"') < publish.indexOf('Post-publish check'), 'the read-back check runs after the upload');
 });
 
+test('retention (plan 8.3) is its own step after the publish step, is a dry run unless MESH_RETENTION is on, and deletes only through scripts/prune.mjs after the post-checks', () => {
+  const release = jobs(read('release.yml'));
+  const steps = release.publish.split(/^      - /m);
+  const at = needle => steps.findIndex(step => step.includes(needle));
+  assert.ok(at('bash scripts/publish.sh artifacts') !== -1 && at('scripts/prune.mjs') > at('bash scripts/publish.sh artifacts'), 'retention runs after the publish step');
+  const retention = steps[at('scripts/prune.mjs')];
+  assert.match(retention, /--post-checks passed/, 'the cleanup is told the post-checks passed');
+  assert.match(retention, /\[ "\$\{MESH_RETENTION:-off\}" = "on" \]/, 'deleting is switched on only by MESH_RETENTION=on, off when unset');
+  assert.doesNotMatch(retention, /continue-on-error|\|\| true/, 'a failed cleanup is not hidden');
+  const publish = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'publish.sh'), 'utf8');
+  assert.doesNotMatch(publish, /prune|delete-object/, 'the publish script does not call or contain the cleanup');
+  const prune = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'prune.mjs'), 'utf8');
+  assert.match(prune, /apply\s*=\s*false/, 'prune.mjs is a dry run by default');
+  assert.match(prune, /postChecks\s*!==\s*'passed'/, 'prune.mjs refuses to delete unless the post-checks passed');
+  assert.doesNotMatch(prune.replace(/^\s*\/\/.*$/gm, ''), /\bs3 (rb|sync)\b|--recursive/, 'prune.mjs deletes single objects under releases/mesh-gateway/<x.y.z>/ only');
+});
+
 test('the soak is not part of the gates and the update loop stays switched off while no public key is built in', () => {
   assert.doesNotMatch(read('ci.yml'), /scripts\/soak/);
   assert.match(read('soak.yml'), /schedule:/);
