@@ -10,7 +10,8 @@ repository's `AGENTS.md`; where the two differ, this file wins here.
 1. **Work only on the branch you were given.** Never commit or push to `main`. A tag `v*.*.*` publishes a release; never push one.
 2. **Never write a secret value anywhere**: not in code, tests, logs, commit messages, pull request text or comments. Name a secret by its variable name
    only (`MESH_GATEWAY_API_KEY`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `CF_ACCOUNT_ID`, `MAC_SIGN_IDENTITY`, `UPDATE_SIGNING_KEY`). Keys in tests are
-   generated at run time in a temporary folder.
+   generated at run time in a temporary folder. The storage and signing secrets exist only in the `release` environment and are read only by the
+   `publish` job, which names it.
 3. **Do not weaken a control.** Do not remove or relax: the `Verified` and `Security verified` checks and the jobs they need, the pinned action SHAs
    (every `uses:` is a full 40-character SHA with a version comment), gitleaks, CodeQL, zizmor, actionlint, dependency review, the SOS tests (`test/fuzz.test.js`,
    `test/sosDelivery.test.js`) and the coverage floor in `scripts/coverage-floor.mjs` (it only goes up), the verify stage (`verify-built`), the post-publish

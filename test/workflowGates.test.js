@@ -88,3 +88,14 @@ test('the soak is not part of the gates and the update loop stays switched off w
   const bin = fs.readFileSync(path.join(__dirname, '..', 'bin', 'mesh-gateway.js'), 'utf8');
   if (PUBLIC_KEYS.length === 0) assert.doesNotMatch(bin, /createUpdater/, 'the update loop must not be wired in before the real public keys are');
 });
+
+test('B1: the storage and signing secrets are read only by a job that names the `release` environment, and no other secret is used outside an environment', () => {
+  const release = jobs(read('release.yml'));
+  assert.match(release.publish, /^    environment: release$/m, 'publish must name the release environment');
+  const allowedOutside = new Set(['GITHUB_TOKEN', 'MAC_SIGN_IDENTITY']);   // MAC_SIGN_IDENTITY stays a repository secret until signing is switched on
+  for (const f of files) for (const [name, block] of Object.entries(jobs(read(f)))) {
+    const used = [...block.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m => m[1]).filter(n => !allowedOutside.has(n));
+    if (used.length) assert.match(block, /^    environment: \S+$/m, `${f}: job ${name} uses ${used.join(', ')} without an environment`);
+  }
+  for (const secret of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'CF_ACCOUNT_ID', 'UPDATE_SIGNING_KEY']) for (const [name, block] of Object.entries(release)) if (name !== 'publish') assert.doesNotMatch(block, new RegExp(secret), `job ${name} must not read ${secret}`);
+});

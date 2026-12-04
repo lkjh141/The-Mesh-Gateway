@@ -4,7 +4,8 @@ name: Release
 # publish them with the source package where stagerage.online serves them:
 #   https://stagerage.online/api/downloads/mesh-gateway-windows | -macos | -macos-intel | -linux | -linux-arm64   (the program, Node.js inside)
 #   https://stagerage.online/api/downloads/mesh-gateway                                                         (the source package, as GPL-3.0 requires)
-# Storage: the bucket the StageRage Bridges publish to, releases/mesh-gateway/. Secrets, by name only: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID.
+# Storage: the bucket the StageRage Bridges publish to, releases/mesh-gateway/. Secrets, by name only, all in the `release` environment: R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID, and later UPDATE_SIGNING_KEY.
 # Optional macOS signing: MAC_SIGN_IDENTITY with the certificate in the runner's keychain; without it the macOS files are signed ad hoc.
 # A release is signed or is published unsigned only through the repository variable ALLOW_UNSIGNED_RELEASE=true (the first step of `verify` refuses otherwise).
 # Order: verify (tests) -> build (five platforms, each records its SHA-256) -> verify-built (each program on a fresh runner of its kind: same hash, starts, prints its
@@ -151,6 +152,9 @@ jobs:
     needs: [verify, build, verify-built]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The storage keys and the update signing key live only in the `release` environment (branch rule: tags v*; no reviewer, owner decision D1). A job that
+    # does not name the environment cannot read them. MAC_SIGN_IDENTITY stays a repository secret until signing is switched on (plan section 8).
+    environment: release
     permissions:
       contents: write
       id-token: write
