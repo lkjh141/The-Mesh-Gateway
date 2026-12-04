@@ -3,7 +3,8 @@
 // The gateway: mesh messages in, Bridge events out, with the rules that keep it calm on a busy mesh:
 //   - a message seen twice (the mesh repeats them) is sent once (10 minutes of memory, at most 2,000 ids);
 //   - a device's position is sent at most once per positionEverySeconds; an SOS or a text is never held back by that;
-//   - at most 100 events wait; when the Bridge is unreachable they are retried with growing pauses, SOS first; the oldest positions go first when full;
+//   - at most 100 events wait; when the Bridge is unreachable they are retried with growing pauses, SOS first; when full the oldest positions go first, then the
+//     oldest texts, and a waiting SOS only for a newer SOS when the whole queue is SOS calls;
 //   - an answer the Bridge refused (400, 403, 409) is not retried, and is logged once with its reason; 401 stops the gateway (the key is wrong or revoked).
 
 const { toEvent } = require('./mapping');
@@ -19,6 +20,7 @@ function createGateway({ config, client, logger = console, now = Date.now, setTi
   const queue = [];
   let sending = false; let attempt = 0; let stopped = false; let timer = null;
   const stats = { received: 0, ignored: 0, sent: 0, refused: 0, dropped: 0 };
+  let lastReceivedAt = null;
 
   const remember = id => {
     const at = now();
@@ -28,8 +30,13 @@ function createGateway({ config, client, logger = console, now = Date.now, setTi
 
   function enqueue(event) {
     if (queue.length >= QUEUE_MAX) {
-      const i = queue.findIndex(e => e.kind === 'position');
-      if (i >= 0) queue.splice(i, 1); else if (event.kind === 'position') { stats.dropped += 1; return; } else queue.shift();
+      // Room is made from the least important event: the oldest position first, then (for a text or an SOS) the oldest text. A waiting SOS is only ever
+      // dropped for a newer SOS when the whole queue is SOS calls. A newer position or text that finds no room is the one dropped.
+      let i = queue.findIndex(e => e.kind === 'position');
+      if (i < 0 && event.kind !== 'position') i = queue.findIndex(e => e.kind === 'text');
+      if (i >= 0) queue.splice(i, 1);
+      else if (event.kind === 'sos') queue.shift();
+      else { stats.dropped += 1; return; }
       stats.dropped += 1;
     }
     // an SOS goes ahead of everything but the SOS calls already waiting, so they keep their order
@@ -64,7 +71,7 @@ function createGateway({ config, client, logger = console, now = Date.now, setTi
 
   /** One raw MQTT message (a Buffer). Never throws. */
   function onMessage(buffer) {
-    stats.received += 1;
+    stats.received += 1; lastReceivedAt = now();
     let message;
     try { if (buffer.length > 8192) throw new Error('too large'); message = JSON.parse(buffer.toString('utf8')); } catch { stats.ignored += 1; return; }
     const mapped = toEvent(message, config);
@@ -78,8 +85,17 @@ function createGateway({ config, client, logger = console, now = Date.now, setTi
     enqueue(mapped.event);
   }
 
+  /** The waiting events, copied: written to disk before an update restarts the gateway. */
+  const snapshot = () => queue.map(event => ({ ...event }));
+  /** Puts events saved before a restart back, in their order; an SOS still goes ahead of the rest. */
+  function restore(events) { for (const event of events) enqueue({ ...event }); }
+
   return {
     onMessage,
+    snapshot,
+    restore,
+    openSos: () => queue.some(e => e.kind === 'sos'),
+    lastReceivedAt: () => lastReceivedAt,
     stats: () => ({ ...stats, waiting: queue.length, stopped }),
     stop() { stopped = true; if (timer) clearTimeout(timer); },
     _queue: queue,

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- An SOS call is never pushed out of the waiting queue by a newer text: the queue makes room from positions, then texts, and drops an SOS only for a newer SOS when the whole queue is SOS calls. (Before, a text arriving at a full queue with no positions in it removed the oldest waiting item, which could be an SOS.)
+- `mesh-gateway --self-test [config.json]` checks the configuration, the radio link, the Bridge address and the start-up time, and exits 1 on the first failure.
+- The self-update safeguards are built and tested but switched off (`docs/self-update.md`).
+- The release verifies each built program on a fresh runner before anything is published, reads every published file back, and signs `latest.json` when the signing key exists.
+
 ## 0.1.0
 
 - First version, as one program for Windows, macOS (Apple Silicon and Intel) and Linux (x86-64 and ARM64), with Node.js inside:

@@ -1,0 +1,90 @@
+'use strict';
+
+// The workflow rules that keep the release safe, pinned so a later edit cannot loosen them quietly. Plain text checks, no YAML library (this repository has
+// one dependency). Each rule is a sentence in the comment above its test.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const dir = path.join(__dirname, '..', '.github', 'workflows');
+const files = fs.readdirSync(dir).filter(f => f.endsWith('.yml'));
+const read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+
+/** { name: block text } for each job of a workflow. */
+function jobs(text) {
+  const start = text.indexOf('\njobs:\n');
+  const body = text.slice(start + 6);
+  const out = {}; const re = /^  ([a-z][a-z0-9-]*):\n/gm; const marks = [];
+  let m; while ((m = re.exec(body))) marks.push({ name: m[1], at: m.index, end: m.index + m[0].length });
+  marks.forEach((mark, i) => { out[mark.name] = body.slice(mark.end, i + 1 < marks.length ? marks[i + 1].at : body.length); });
+  return out;
+}
+
+test('every action is pinned to a full commit SHA with a version comment', () => {
+  for (const f of files) for (const line of read(f).split('\n')) {
+    const m = /^\s*(?:- )?uses:\s*(\S+)(.*)$/.exec(line);
+    if (!m || m[1].startsWith('./')) continue;
+    assert.match(m[1], /@[0-9a-f]{40}$/, `${f}: ${m[1]} is not pinned to a SHA`);
+    assert.match(m[2], /#\s*v\d/, `${f}: ${m[1]} has no version comment`);
+  }
+});
+
+test('every job has a timeout, and no workflow grants write permissions at the top', () => {
+  for (const f of files) {
+    const text = read(f);
+    assert.doesNotMatch(text.split('\njobs:\n')[0], /^permissions:\s*\n(?:\s+.*\n)*?\s+\w[\w-]*: write/m, `${f}: top-level write permission`);
+    for (const [name, block] of Object.entries(jobs(text))) assert.match(block, /^    timeout-minutes: \d+/m, `${f}: job ${name} has no timeout`);
+  }
+});
+
+test('harden-runner (audit only) is the first step of every job; where the job also runs on Windows or macOS it is Linux-only', () => {
+  for (const f of files) for (const [name, block] of Object.entries(jobs(read(f)))) {
+    const steps = block.slice(block.indexOf('    steps:\n') + 11);
+    assert.match(steps.trimStart(), /^- name: Watch the runner's network connections[\s\S]*?\n\s+uses: step-security\/harden-runner@[0-9a-f]{40} # v\d/, `${f}: job ${name} does not start with harden-runner`);
+    assert.match(steps.slice(0, steps.indexOf('egress-policy:') + 30), /egress-policy: audit/, `${f}: job ${name} is not audit-only`);
+    if (/runs-on: \$\{\{ matrix\.runner \}\}/.test(block)) assert.match(steps.slice(0, 400), /if: runner\.os == 'Linux'/, `${f}: job ${name} runs on other systems too`);
+  }
+});
+
+test('the gates: Verified needs every job of ci.yml, Security verified every job of security.yml, and neither can be skipped', () => {
+  for (const [file, gate, label] of [['ci.yml', 'verified', 'Verified'], ['security.yml', 'verified', 'Security verified']]) {
+    const all = jobs(read(file)); const block = all[gate];
+    assert.match(block, new RegExp(`^    name: ${label}$`, 'm'));
+    assert.match(block, /^    if: \$\{\{ always\(\) \}\}$/m, `${file}: the gate must run even when a job fails`);
+    const needs = /^    needs: \[(.*)\]$/m.exec(block)[1].split(',').map(s => s.trim());
+    assert.deepEqual(needs.sort(), Object.keys(all).filter(j => j !== gate).sort(), `${file}: the gate misses a job`);
+    assert.match(block, /jq -e 'all\(\.\[\]; \.result == "success" or \.result == "skipped"\)'/);
+  }
+});
+
+test('publish needs verify, every build and every verify-built; verify-built needs build and runs the checking script', () => {
+  const release = jobs(read('release.yml'));
+  assert.match(release.publish, /^    needs: \[verify, build, verify-built\]$/m);
+  assert.match(release['verify-built'], /^    needs: build$/m);
+  assert.match(release['verify-built'], /node scripts\/verify-built\.mjs \$\{\{ matrix\.platform \}\} built/);
+  const platforms = (block) => [...block.matchAll(/platform: ([a-z0-9-]+),/g)].map(m => m[1]).sort();
+  assert.deepEqual(platforms(release['verify-built']), platforms(release.build), 'the same five platforms are built and verified');
+  assert.equal(platforms(release.build).length, 5);
+});
+
+test('the release is signed or unsigned only on purpose; nothing is uploaded before the verify stage; the storage is only written by the publish job', () => {
+  const release = jobs(read('release.yml'));
+  assert.match(release.verify, /ALLOW_UNSIGNED_RELEASE/);
+  for (const [name, block] of Object.entries(release)) if (name !== 'publish') assert.doesNotMatch(block, /publish\.sh|R2_ACCESS_KEY_ID|CF_ACCOUNT_ID/, `job ${name} must not touch the release storage`);
+  assert.match(release.publish, /bash scripts\/publish\.sh artifacts/);
+  const publish = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'publish.sh'), 'utf8');
+  assert.doesNotMatch(publish, /\baws s3 (rm|rb|sync)\b|--delete/, 'the publish script never deletes');
+  assert.ok(publish.includes('node scripts/sign-manifest.mjs latest.json'), 'the manifest is signed in the publish script');
+  assert.ok(publish.indexOf('sign-manifest.mjs') < publish.indexOf('put latest.json "$base/latest.json"'), 'the manifest is signed before it is uploaded');
+  assert.ok(publish.indexOf('put latest.json "$base/latest.json"') < publish.indexOf('Post-publish check'), 'the read-back check runs after the upload');
+});
+
+test('the soak is not part of the gates and the update loop stays switched off while no public key is built in', () => {
+  assert.doesNotMatch(read('ci.yml'), /scripts\/soak/);
+  assert.match(read('soak.yml'), /schedule:/);
+  const { PUBLIC_KEYS } = require('../src/update/keys');
+  const bin = fs.readFileSync(path.join(__dirname, '..', 'bin', 'mesh-gateway.js'), 'utf8');
+  if (PUBLIC_KEYS.length === 0) assert.doesNotMatch(bin, /createUpdater/, 'the update loop must not be wired in before the real public keys are');
+});

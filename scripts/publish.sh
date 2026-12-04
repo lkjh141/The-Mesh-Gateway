@@ -5,6 +5,8 @@
 #   latest.tgz                               the newest source package (GPL-3.0: the source goes with the program)
 #   latest.json                              the newest version, each file and its SHA-256 (stagerage.online reads it)
 # The versioned copies are written first and latest.json last, so the download links never point at a file that is not there.
+# latest.json.sig (the Ed25519 signature the gateways check before they update themselves) is written only when UPDATE_SIGNING_KEY exists, just before latest.json.
+# Afterwards every file is read back from the storage and compared byte for byte with what was uploaded; a difference fails the release. Nothing is ever deleted here.
 set -euo pipefail
 dir="$1"
 : "${CF_ACCOUNT_ID:?CF_ACCOUNT_ID is not set}" "${AWS_ACCESS_KEY_ID:?R2_ACCESS_KEY_ID is not set}" "${AWS_SECRET_ACCESS_KEY:?R2_SECRET_ACCESS_KEY is not set}"
@@ -36,5 +38,21 @@ fs.writeFileSync('latest.json', JSON.stringify({ version, source: { file: path.b
 const lines = [`The Mesh Gateway ${version}.`, '', 'Download from https://stagerage.online/api/downloads/mesh-gateway-<platform> (windows, macos, macos-intel, linux, linux-arm64).', '', 'SHA-256:', ...Object.entries(platforms).map(([p, f]) => `- ${p}: ${f.sha256}`), `- source: ${sha(src)}`];
 fs.writeFileSync('release-notes.md', lines.join('\n') + '\n');
 JS
+node scripts/sign-manifest.mjs latest.json
+if [ -f latest.json.sig ]; then put latest.json.sig "$base/latest.json.sig" --content-type text/plain --cache-control "public, max-age=60"; fi
 put latest.json "$base/latest.json" --content-type application/json --cache-control "public, max-age=60"
 echo "Published version $version for five platforms and the source."
+
+# Post-publish check: read everything back and compare byte for byte.
+check="$(mktemp -d)"
+get() { aws s3 cp "$1" "$2" --endpoint-url "$endpoint" --only-show-errors; }
+same() { cmp -s "$1" "$2" || { echo "Post-publish check FAILED: $3 differs from what was uploaded." >&2; exit 1; }; }
+get "$base/latest.json" "$check/latest.json"; same latest.json "$check/latest.json" "latest.json"
+if [ -f latest.json.sig ]; then get "$base/latest.json.sig" "$check/latest.json.sig"; same latest.json.sig "$check/latest.json.sig" "latest.json.sig"; fi
+get "$base/$version/$(basename "$src")" "$check/source.tgz"; same "$src" "$check/source.tgz" "the source package"
+for p in "${!files[@]}"; do
+  ext=""; [ "$p" = windows ] && ext=".exe"
+  get "$base/$version/$(basename "${files[$p]}")" "$check/$p.versioned"; same "${files[$p]}" "$check/$p.versioned" "the $p program ($version)"
+  get "$base/$p/latest-mesh-gateway$ext" "$check/$p.latest"; same "${files[$p]}" "$check/$p.latest" "the latest $p program"
+done
+echo "Post-publish check passed: every file read back from the storage is identical."

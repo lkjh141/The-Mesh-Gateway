@@ -56,7 +56,7 @@ Every minute it prints how many messages it received, sent, ignored and refused.
 
 - **The mesh repeats messages:** each one is sent once.
 - **Positions:** one per radio every 30 seconds at most (`positionEverySeconds`). An SOS or a text is never held back by that.
-- **When the Bridge cannot be reached:** events wait, up to 100, and are retried with growing pauses. SOS calls go first. When the queue is full, old positions are dropped, never an SOS.
+- **When the Bridge cannot be reached:** events wait, up to 100, and are retried with growing pauses. SOS calls go first. When the queue is full, old positions go first, then old texts; an SOS is dropped only for a newer SOS when the whole queue is SOS calls.
 - **When the Bridge refuses an event** (an unregistered radio, for example): it is logged once and not retried.
 - **When the Bridge refuses the key:** the gateway stops and says so. Make a new key in the Bridge window and start it again.
 
@@ -74,7 +74,7 @@ See [SECURITY.md](SECURITY.md) to report a problem.
 
 ```sh
 npm ci
-npm test          # the rules, the queue, the config check, and TLS against a real local server
+npm test          # the rules, the queue, the config check, TLS against a real local server, the SOS tests and the update safeguards
 npm run check     # syntax
 npm run build -- linux   # the one-file program for this computer (windows, macos, macos-intel, linux or linux-arm64), into dist/
 ```
@@ -84,7 +84,12 @@ npm run build -- linux   # the one-file program for this computer (windows, maco
 - audits the dependency;
 - checks that the package holds only the program;
 - builds the program for all five platforms on their own machines, and each build must start;
-- scans the history for secrets (gitleaks).
+- runs the SOS tests on their own: parser fuzzing, SOS delivery against a fake Bridge, and a coverage floor on the SOS path;
+- runs the self-update safeguard tests (the update itself is switched off, see [docs/self-update.md](docs/self-update.md));
+- scans the history for secrets (gitleaks);
+- ends in one check, `Verified`, that needs all of the above (`Security verified` does the same for the Security workflow).
+
+A 30-minute soak (`npm run soak`) runs weekly and on request ([`.github/workflows/soak.yml`](.github/workflows/soak.yml)); it is not part of `Verified`.
 
 **The Security workflow, on every pull request and every push to `main`, and weekly:**
 - CodeQL on the code and on the workflows, with the security-and-quality queries;
@@ -92,7 +97,7 @@ npm run build -- linux   # the one-file program for this computer (windows, maco
 - actionlint and shellcheck on the workflows and scripts.
 
 **Releases:** a tag `vX.Y.Z` that matches `package.json` builds the five programs and the source package, and publishes them
-([`.github/workflows/release.yml`](.github/workflows/release.yml)). The download links above then serve the new version.
+([`.github/workflows/release.yml`](.github/workflows/release.yml)). Each program is first run on a fresh machine of its kind (same SHA-256 as the build, starts, prints its version, `--self-test` works); only then is anything published, and every published file is read back and compared. The download links above then serve the new version.
 
 ## Licence
 

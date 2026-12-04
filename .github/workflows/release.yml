@@ -6,6 +6,9 @@ name: Release
 #   https://stagerage.online/api/downloads/mesh-gateway                                                         (the source package, as GPL-3.0 requires)
 # Storage: the bucket the StageRage Bridges publish to, releases/mesh-gateway/. Secrets, by name only: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_ACCOUNT_ID.
 # Optional macOS signing: MAC_SIGN_IDENTITY with the certificate in the runner's keychain; without it the macOS files are signed ad hoc.
+# A release is signed or is published unsigned only through the repository variable ALLOW_UNSIGNED_RELEASE=true (the first step of `verify` refuses otherwise).
+# Order: verify (tests) -> build (five platforms, each records its SHA-256) -> verify-built (each program on a fresh runner of its kind: same hash, starts, prints its
+# version, self-test path works) -> publish (needs every one of them). Nothing reaches the release storage unless every platform passed verify-built.
 on:
   push:
     tags: ['v*.*.*']
@@ -24,6 +27,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Watch the runner's network connections (audit only, plan H)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: A release is signed, or unsigned only on purpose (ALLOW_UNSIGNED_RELEASE)
+        env:
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          ALLOW_UNSIGNED_RELEASE: ${{ vars.ALLOW_UNSIGNED_RELEASE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${MAC_SIGN_IDENTITY:-}" ]; then echo "Signing identity present: the macOS files are signed."; exit 0; fi
+          if [ "${ALLOW_UNSIGNED_RELEASE:-}" = "true" ]; then echo "::warning::This release is published UNSIGNED because ALLOW_UNSIGNED_RELEASE is true."; exit 0; fi
+          echo "::error::No signing identity and ALLOW_UNSIGNED_RELEASE is not 'true'. Set the repository variable ALLOW_UNSIGNED_RELEASE to true to publish unsigned on purpose."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -67,6 +85,12 @@ jobs:
           - { platform: linux,       runner: ubuntu-latest }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm }
     steps:
+      - name: Watch the runner's network connections (audit only, plan H; Linux runners only)
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -79,15 +103,52 @@ jobs:
       - run: node scripts/build-executable.mjs ${{ matrix.platform }}
         env:
           MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+      - name: Record the SHA-256 of the program (the verify stage checks it again on a fresh runner)
+        run: node -e "const c=require('crypto'),f=require('fs'),p=require('path');const d='dist';const n=f.readdirSync(d).filter(x=>x.startsWith('mesh-gateway-'));if(n.length!==1)throw new Error('expected one program in dist, found '+n.length);f.writeFileSync(p.join(d,'SHA256SUMS'),c.createHash('sha256').update(f.readFileSync(p.join(d,n[0]))).digest('hex')+'  '+n[0]+'\n')"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.platform }}
           path: dist/
           retention-days: 7
 
+  verify-built:
+    name: Verify built ${{ matrix.platform }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows,     runner: windows-latest }
+          - { platform: macos,       runner: macos-latest }
+          - { platform: macos-intel, runner: macos-15-intel }
+          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Watch the runner's network connections (audit only, plan H; Linux runners only)
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          package-manager-cache: false
+          node-version: '22'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: built
+      # The program under test starts with an almost empty environment (scripts/verify-built.mjs); Node.js here only runs the checking script.
+      - run: node scripts/verify-built.mjs ${{ matrix.platform }} built
+
   publish:
     name: Publish
-    needs: [verify, build]
+    needs: [verify, build, verify-built]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -95,10 +156,15 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Watch the runner's network connections (audit only, plan H)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
       - name: Attest build provenance of the programs and the source package
@@ -113,6 +179,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          # Optional: the Ed25519 key that signs latest.json for the gateways' self-update. Without it the manifest is published unsigned and gateways do not update themselves.
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: bash scripts/publish.sh artifacts
       - name: GitHub release
         if: startsWith(github.ref, 'refs/tags/')
