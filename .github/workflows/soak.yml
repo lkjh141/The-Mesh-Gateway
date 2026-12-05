@@ -1,0 +1,45 @@
+name: Soak
+
+# M3: the 30-minute soak. The real gateway runs against a fake Bridge that goes down and comes back, with a steady stream of radio messages and numbered SOS
+# calls (scripts/soak.mjs). It fails when an SOS is lost or doubled, the queue passes its limit, or the memory grows more than 25 %. It touches no network.
+# It is NOT part of `Verified`: a 30-minute run would hold every merge. It runs every week and on request, and a failure is the alert.
+on:
+  schedule:
+    - cron: '23 5 * * 4'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'How many minutes to run (default 30)'
+        required: false
+        default: '30'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Soak (30 minutes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SOAK_MINUTES: ${{ github.event.inputs.minutes || '30' }}
+    steps:
+      - name: Watch the runner's network connections (audit only, plan H)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          package-manager-cache: false
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Soak
+        run: npm run soak

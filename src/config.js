@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DEVICE_ID, NODE_ID } = require('./mapping');
+const { parseQuietHours } = require('./update/safeMoment');
 
 const KEY_SHAPE = /^[A-Za-z0-9._~-]{20,200}$/;
 const PRIVATE_V4 = /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|127\.0\.0\.1)$/;
@@ -18,7 +19,7 @@ function loadConfig(file, env = process.env) {
   let raw;
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { fail(`The config file ${file} could not be read as JSON: ${error.message}`); }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('The config file holds one JSON object.');
-  const allowed = ['bridge', 'mqtt', 'nodes', 'sosWords', 'positionEverySeconds'];
+  const allowed = ['bridge', 'mqtt', 'nodes', 'sosWords', 'positionEverySeconds', 'autoUpdate', 'quietHours'];
   const extra = Object.keys(raw).filter(k => !allowed.includes(k));
   if (extra.length) fail(`Unknown settings in the config file: ${extra.join(', ')}. The settings are ${allowed.join(', ')}.`);
 
@@ -56,7 +57,13 @@ function loadConfig(file, env = process.env) {
   const sosWords = (Array.isArray(raw.sosWords) && raw.sosWords.length ? raw.sosWords : ['SOS', 'HELP', 'MAYDAY']).map(w => String(w).replace(/[^A-Za-z]/g, '').toUpperCase()).filter(Boolean).slice(0, 20);
   const positionEverySeconds = Number.isInteger(raw.positionEverySeconds) ? Math.min(3600, Math.max(5, raw.positionEverySeconds)) : 30;
 
-  return Object.freeze({ bridge: Object.freeze({ url: url.origin, host: url.hostname, port: Number(url.port || 443), ca }), apiKey, mqtt: Object.freeze({ url: mqttUrl.href, topic }), nodes: Object.freeze(nodes), sosWords, positionEverySeconds });
+  // autoUpdate: off | notify | install (default install, the owner's decision). It has no effect until update public keys are built in (src/update/keys.js).
+  const autoUpdate = raw.autoUpdate === undefined ? 'install' : raw.autoUpdate;
+  if (!['off', 'notify', 'install'].includes(autoUpdate)) fail('autoUpdate is off, notify or install.');
+  let quietHours = null;
+  if (raw.quietHours !== undefined) { try { parseQuietHours(raw.quietHours); } catch (error) { fail(error.message); } quietHours = String(raw.quietHours); }
+
+  return Object.freeze({ autoUpdate, quietHours, bridge: Object.freeze({ url: url.origin, host: url.hostname, port: Number(url.port || 443), ca }), apiKey, mqtt: Object.freeze({ url: mqttUrl.href, topic }), nodes: Object.freeze(nodes), sosWords, positionEverySeconds });
 }
 
 module.exports = { loadConfig };
