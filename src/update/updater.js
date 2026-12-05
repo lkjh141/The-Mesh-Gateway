@@ -16,7 +16,6 @@
 //   state "switched" the new version runs but is not confirmed: the next start keeps checking, and rolls back at the deadline
 
 const fs = require('node:fs');
-const path = require('node:path');
 const { UpdateRefused, chooseUpdate, verifyFileHash } = require('./signing');
 const { isSafeMoment } = require('./safeMoment');
 
@@ -108,7 +107,7 @@ function createUpdater(options) {
 
   /** Called after the restart of a switched version, until it confirms or the deadline passes. */
   async function confirm(pending) {
-    let health = { ok: false };
+    let health;
     try { health = await healthCheck(); } catch (error) { health = { ok: false, detail: String(error && error.message || error) }; }
     if (health.ok) { remove(journalFile); report({ step: 'done', version: pending.version }); return 'confirmed'; }
     if (now() < pending.deadline) return 'waiting';

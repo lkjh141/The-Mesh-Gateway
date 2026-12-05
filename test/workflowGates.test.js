@@ -34,7 +34,7 @@ test('every action is pinned to a full commit SHA with a version comment', () =>
 test('every job has a timeout, and no workflow grants write permissions at the top', () => {
   for (const f of files) {
     const text = read(f);
-    assert.doesNotMatch(text.split('\njobs:\n')[0], /^permissions:\s*\n(?:\s+.*\n)*?\s+\w[\w-]*: write/m, `${f}: top-level write permission`);
+    assert.doesNotMatch(text.split('\njobs:\n')[0], /^permissions:[ \t]*\n(?:[ \t]*\n|[ \t]+\S.*\n)*?[ \t]+\w[\w-]*: write/m, `${f}: top-level write permission`);
     for (const [name, block] of Object.entries(jobs(text))) assert.match(block, /^    timeout-minutes: \d+/m, `${f}: job ${name} has no timeout`);
   }
 });
