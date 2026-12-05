@@ -14,7 +14,8 @@ repository's `AGENTS.md`; where the two differ, this file wins here.
    `publish` job, which names it.
 3. **Do not weaken a control.** Do not remove or relax: the `Verified` and `Security verified` checks and the jobs they need, the pinned action SHAs
    (every `uses:` is a full 40-character SHA with a version comment), gitleaks, CodeQL, zizmor, actionlint, dependency review, the SOS tests (`test/fuzz.test.js`,
-   `test/sosDelivery.test.js`) and the coverage floor in `scripts/coverage-floor.mjs` (it only goes up), the verify stage (`verify-built`), the post-publish
+   `test/sosDelivery.test.js`) and the coverage floor in `scripts/coverage-floor.mjs` (it only goes up), the verify stage (`verify-built`), the content check (`verify-content`: the source
+   package and the bundle inside each program, then gitleaks after a canary), the wait for the commit's CI and security scans (`checks-passed`), the post-publish
    check, or the update safeguards (`src/update/`, tested by `test/update.test.js`). A required check name must not change.
 4. **An SOS is never dropped for something less important.** The queue makes room from positions first, then texts, and drops an SOS only for a newer SOS
    when the whole queue is SOS calls. A change to that order needs a test that proves it.
@@ -27,6 +28,10 @@ repository's `AGENTS.md`; where the two differ, this file wins here.
 9. **A release is signed, or is published unsigned only through the repository variable `ALLOW_UNSIGNED_RELEASE`.** Nothing reaches the release storage
    unless every platform passed `verify-built`, and nothing in the release storage is ever deleted by the publish script. Old versions are removed only by the separate retention step (`scripts/prune.mjs`, run after the publish step, a dry run unless the repository variable `MESH_RETENTION` is `on`); it keeps the new version and the newest earlier one that is not withdrawn, and deletes only single objects under `releases/mesh-gateway/<x.y.z>/`.
 10. **Name no AI model anywhere in repository content.**
+11. **A change to the build or the release, or to their tests, adds release verification for what it changed.** Whatever it builds or ships (a new file in
+    the package or the program, a new platform, a new dependency inside the bundle, a new step in a release job), the same pull request adds the check that
+    proves it on the built program (`scripts/verify-built.mjs`, `scripts/verify-content.mjs`) and its rule in `test/workflowGates.test.js` with a mutation that
+    breaks it. Run each new check against a deliberately broken build and say what it caught. A check is never removed or weakened to get green.
 
 ## Merge process (owner decision, 2026-12-04)
 

@@ -7,6 +7,7 @@
 - The self-update safeguards are built and tested but switched off (`docs/self-update.md`).
 - Release retention (plan 8.3): after a release is published and read back, `scripts/prune.mjs` keeps the new version and the newest earlier one that is not withdrawn, and deletes older `releases/mesh-gateway/<x.y.z>/` folders. It is a dry run until the repository variable `MESH_RETENTION` is `on`, and it never touches the root pointer files or the per-platform latest files.
 - The release verifies each built program on a fresh runner before anything is published, reads every published file back, and signs `latest.json` when the signing key exists.
+- Before anything is published, the release checks what it carries (the source package as packed, and the bundled script inside each program, proved to be the code the program runs) for `.env` files, source maps, keys, test and sample folders and private keys, and runs gitleaks over them after a canary it must catch; and it waits until CI and the security scans passed on the exact commit being released.
 
 ## 0.1.0
 

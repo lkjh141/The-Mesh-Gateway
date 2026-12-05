@@ -61,7 +61,7 @@ test('the gates: Verified needs every job of ci.yml, Security verified every job
 
 test('publish needs verify, every build and every verify-built; verify-built needs build and runs the checking script', () => {
   const release = jobs(read('release.yml'));
-  assert.match(release.publish, /^    needs: \[verify, build, verify-built\]$/m);
+  assert.match(release.publish, /^    needs: \[verify, build, verify-built, verify-content, checks-passed\]$/m);
   assert.match(release['verify-built'], /^    needs: build$/m);
   assert.match(release['verify-built'], /node scripts\/verify-built\.mjs \$\{\{ matrix\.platform \}\} built/);
   const platforms = (block) => [...block.matchAll(/platform: ([a-z0-9-]+),/g)].map(m => m[1]).sort();
@@ -131,4 +131,54 @@ test('macOS is skipped only on a pull request that cannot change the program; re
     for (const platform of ['windows', 'macos', 'macos-intel', 'linux', 'linux-arm64']) assert.match(release[job], new RegExp(`platform: ${platform},`), `release ${job} builds ${platform}`);
   }
   for (const f of ['ci.yml', 'release.yml']) assert.doesNotMatch(read(f), /runner: [a-z]+-latest/, `${f}: a build runs on a -latest label`);
+});
+
+// What the release carries, and what it waits for. verify-content unpacks the source package and checks the bundle inside every program (it must be the code the
+// program runs), then pinned gitleaks scans them after catching a canary; checks-passed waits for CI and the security scans of this exact commit with a read-only
+// token. Publish needs both. Each rule below has a mutation that must break it.
+function contentProblems(text) {
+  const found = [];
+  const release = jobs(text);
+  const content = release['verify-content'] || '';
+  const build = release.build || '';
+  const checks = release['checks-passed'] || '';
+  if (!/^    needs: \[verify, build\]$/m.test(content)) found.push('verify-content must need verify and build');
+  if (/secrets\.|^    environment:/m.test(content + checks)) found.push('verify-content and checks-passed read no secret and name no environment');
+  const steps = content.split(/^      - /m);
+  const at = re => steps.findIndex(step => re.test(step));
+  const unpack = at(/node scripts\/verify-content\.mjs artifacts "\$RUNNER_TEMP\/content"/);
+  const leaks = at(/gitleaks" dir "\$RUNNER_TEMP\/content" --no-banner --redact --exit-code 1/);
+  if (unpack < 0 || leaks < 0 || leaks < unpack) found.push('verify-content must unpack and check, then run gitleaks over the unpacked files');
+  const leakStep = steps[leaks] || '';
+  if (!/sha256sum -c -/.test(leakStep) || !/did not catch the synthetic canary/.test(leakStep) || leakStep.indexOf('canary') > leakStep.indexOf('"$RUNNER_TEMP/content"')) found.push('gitleaks must be hash-checked and catch a canary before the scan');
+  if (!/name: bundle-\$\{\{ matrix\.platform \}\}\n {10}path: dist-bundle\//.test(build)) found.push('every build must keep its bundle as bundle-<platform>');
+  if (!/node scripts\/wait-for-checks\.mjs --sha "\$SHA" --workflows \.github\/workflows\/ci\.yml,\.github\/workflows\/security\.yml --minutes \d+/.test(checks) || !/SHA: \$\{\{ github\.sha \}\}/.test(checks)) found.push('checks-passed must wait for ci.yml and security.yml on github.sha');
+  const permissions = (/^    permissions:\n((?: {6}.*\n)+)/m.exec(checks) || [])[1] || '';
+  if (!/actions: read/.test(permissions) || /write/.test(permissions)) found.push('checks-passed reads the runs and writes nothing');
+  if (/continue-on-error/.test(content + checks)) found.push('neither may fail quietly');
+  if (!/^    needs: \[[^\]]*\bverify-content\b[^\]]*\bchecks-passed\b[^\]]*\]$/m.test(release.publish || '')) found.push('publish must need verify-content and checks-passed');
+  return found;
+}
+
+test('verify-content checks what the release carries, checks-passed waits for the commit\'s checks, and publish needs both', () => {
+  const good = read('release.yml');
+  assert.deepEqual(contentProblems(good), []);
+  for (const [name, mutate, expected] of [
+    ['publish without the content check', t => t.replace(', verify-content, checks-passed]', ', checks-passed]'), /publish must need/],
+    ['publish without the wait', t => t.replace(', verify-content, checks-passed]', ', verify-content]'), /publish must need/],
+    ['the content script is dropped', t => t.replace('node scripts/verify-content.mjs artifacts', 'node scripts/other.mjs artifacts'), /unpack and check/],
+    ['gitleaks is dropped', t => t.replace('dir "$RUNNER_TEMP/content" --no-banner', 'version --no-banner'), /unpack and check/],
+    ['gitleaks is not hash-checked', t => t.replace(' | sha256sum -c -\n          mkdir -p "$RUNNER_TEMP/gitleaks-bin"', '\n          mkdir -p "$RUNNER_TEMP/gitleaks-bin"'), /hash-checked/],
+    ['the canary is dropped', t => t.replace('did not catch the synthetic canary', 'said hello'), /canary/],
+    ['a build does not keep its bundle', t => t.replace('path: dist-bundle/', 'path: dist-other/'), /keep its bundle/],
+    ['the wait leaves out the security scans', t => t.replace('.github/workflows/ci.yml,.github/workflows/security.yml --minutes', '.github/workflows/ci.yml --minutes'), /wait for ci\.yml and security\.yml/],
+    ['the wait reads another commit', t => t.replace('SHA: ${{ github.sha }}', 'SHA: ${{ github.event.before }}'), /github\.sha/],
+    ['the wait can write', t => t.replace('      contents: read\n      actions: read\n', '      contents: write\n      actions: read\n'), /writes nothing/],
+    ['the wait may fail quietly', t => t.replace('      - name: Wait for this commit\'s CI and security scans to pass\n', '      - name: Wait for this commit\'s CI and security scans to pass\n        continue-on-error: true\n'), /fail quietly/],
+    ['the content job reads a secret', t => t.replace('        run: node scripts/verify-content.mjs', '        env:\n          K: ${{ secrets.R2_ACCESS_KEY_ID }}\n        run: node scripts/verify-content.mjs'), /no secret/],
+  ]) {
+    const mutated = mutate(good);
+    assert.notEqual(mutated, good, `mutation "${name}" changed nothing`);
+    assert.ok(contentProblems(mutated).some(line => expected.test(line)), `"${name}" was not caught: ${contentProblems(mutated).join('; ') || '(nothing)'}`);
+  }
 });
