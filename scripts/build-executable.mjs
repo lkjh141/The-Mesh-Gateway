@@ -1,7 +1,7 @@
 // Builds the gateway as ONE executable file for the computer it runs on, with Node.js inside: nothing else to install.
 // Node's own single-executable feature (https://nodejs.org/api/single-executable-applications.html): the program and its one dependency are bundled into
 // one script (esbuild), turned into a blob, and injected into a copy of this Node binary (postject). On macOS the copy is signed again (ad hoc, or with the
-// signing identity in MAC_SIGN_IDENTITY). Output: dist/mesh-gateway-<platform>[.exe], and a smoke test that it starts and prints its version.
+// signing identity in MAC_SIGN_IDENTITY). Output: dist/mesh-gateway-<platform>[.exe] (and the bundle it runs, in dist-bundle/), and a smoke test that it starts and prints its version.
 //   node scripts/build-executable.mjs <platform>      platform: windows | macos | macos-intel | linux | linux-arm64
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -37,5 +37,10 @@ if (os !== 'win32') fs.chmodSync(out, 0o755);
 // 4. it starts, and it is this version
 const said = execFileSync(out, ['--version'], { encoding: 'utf8' }).trim();
 if (said !== version) { console.error(`The built program says ${said}, not ${version}.`); process.exit(1); }
-for (const f of ['bundle.cjs', 'sea.blob', 'sea-config.json']) fs.rmSync(path.join(dist, f), { force: true });
+// The bundle is kept OUTSIDE dist/ (dist-bundle/bundle.cjs, its own artifact, never published): the release's verify-content job checks that it is the code
+// inside the program and scans it, so what ships is what was scanned.
+const kept = path.join(root, 'dist-bundle');
+fs.rmSync(kept, { recursive: true, force: true }); fs.mkdirSync(kept);
+fs.renameSync(path.join(dist, 'bundle.cjs'), path.join(kept, 'bundle.cjs'));
+for (const f of ['sea.blob', 'sea-config.json']) fs.rmSync(path.join(dist, f), { force: true });
 console.log(`Built ${path.basename(out)} (${(fs.statSync(out).size / 1048576).toFixed(1)} MB), version ${said}.`);
