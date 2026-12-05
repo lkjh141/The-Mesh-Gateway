@@ -2,7 +2,8 @@ name: CI
 
 # Every pull request and every push to main runs the same checks: the tests on the supported Node versions, a dependency audit, a check that the
 # package holds only what it should, a build of the program for all five desktop platforms on their own machines (each must start and print its
-# version), and a secret scan of the history. The jobs `sos` (parser fuzzing, SOS delivery, the coverage floor on the SOS path) and `update` (the
+# version; a pull request that only changes docs, tests or unrelated workflows skips the two macOS builds, see the `changes` job), and a secret
+# scan of the history. The jobs `sos` (parser fuzzing, SOS delivery, the coverage floor on the SOS path) and `update` (the
 # self-update safeguards) run the tests that matter most on their own, so a failure names them. `Verified` is the one required check: it needs all of them.
 # Actions are pinned to commit SHAs (the same versions StageRage uses), and the job has no write permissions.
 on:
@@ -51,6 +52,41 @@ jobs:
       - name: The package holds only the program
         run: bash scripts/check-package.sh
 
+  changes:
+    name: Does this change need the macOS builds?
+    # macOS minutes cost ten times Linux minutes (owner answer 2026-12-05: macOS "when it needs to be run, not on every pull"). A pull request
+    # skips the two macOS builds only when every file it changes is on the list in scripts/ci-needs-macos.mjs (docs, tests, unrelated workflows);
+    # anything else, or any doubt, builds them. A push to main, the weekly run and a manual run always build all five platforms.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+    steps:
+      - name: Watch the runner's network connections (audit only, plan H)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          # The merge commit of the pull request and its first parent (the base): their difference is exactly what the pull request changes.
+          fetch-depth: 2
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != 'pull_request' ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"; echo "Not a pull request: every platform is built."; exit 0
+          fi
+          if ! git rev-parse --verify --quiet HEAD^1 > /dev/null || ! git rev-parse --verify --quiet HEAD^2 > /dev/null; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"; echo "::notice::No merge commit to compare: the macOS builds run."; exit 0
+          fi
+          git diff --name-only -z HEAD^1 HEAD | node scripts/ci-needs-macos.mjs >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.platform }}
     needs: test
@@ -60,11 +96,41 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: windows,     runner: windows-latest }
-          - { platform: macos,       runner: macos-latest }
-          - { platform: macos-intel, runner: macos-15-intel }
-          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: windows,     runner: windows-2025-vs2026 }
+          - { platform: linux,       runner: ubuntu-24.04 }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Watch the runner's network connections (audit only, plan H; Linux runners only)
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          package-manager-cache: false
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: esbuild's own binary for this machine (its install step was skipped above)
+        run: node node_modules/esbuild/install.js
+      - run: node scripts/build-executable.mjs ${{ matrix.platform }}
+
+  build-macos:
+    name: Build ${{ matrix.platform }}
+    # The same build on the two macOS machines, only when the `changes` job says the change can affect the program.
+    needs: [test, changes]
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos,       runner: macos-26 }
+          - { platform: macos-intel, runner: macos-15-intel }
     steps:
       - name: Watch the runner's network connections (audit only, plan H; Linux runners only)
         if: runner.os == 'Linux'
@@ -160,7 +226,7 @@ jobs:
     # The one check that never changes its name (matrix job names change, a renamed required check blocks every merge). It needs every job above and fails if any of them failed or was cancelled; a job that was
     # skipped on purpose (dependency review runs on pull requests only) counts as passing. `always()` keeps it from being skipped when a job it needs fails.
     if: ${{ always() }}
-    needs: [test, build, secrets, sos, update]
+    needs: [test, changes, build, build-macos, secrets, sos, update]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

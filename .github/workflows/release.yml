@@ -80,10 +80,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { platform: windows,     runner: windows-latest }
-          - { platform: macos,       runner: macos-latest }
+          - { platform: windows,     runner: windows-2025-vs2026 }
+          - { platform: macos,       runner: macos-26 }
           - { platform: macos-intel, runner: macos-15-intel }
-          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: linux,       runner: ubuntu-24.04 }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm }
     steps:
       - name: Watch the runner's network connections (audit only, plan H; Linux runners only)
@@ -121,10 +121,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: windows,     runner: windows-latest }
-          - { platform: macos,       runner: macos-latest }
+          - { platform: windows,     runner: windows-2025-vs2026 }
+          - { platform: macos,       runner: macos-26 }
           - { platform: macos-intel, runner: macos-15-intel }
-          - { platform: linux,       runner: ubuntu-latest }
+          - { platform: linux,       runner: ubuntu-24.04 }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm }
     steps:
       - name: Watch the runner's network connections (audit only, plan H; Linux runners only)

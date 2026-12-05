@@ -116,3 +116,19 @@ test('B1: the storage and signing secrets are read only by a job that names the 
   }
   for (const secret of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'CF_ACCOUNT_ID', 'UPDATE_SIGNING_KEY']) for (const [name, block] of Object.entries(release)) if (name !== 'publish') assert.doesNotMatch(block, new RegExp(secret), `job ${name} must not read ${secret}`);
 });
+
+// The macOS builds (owner answer 2026-12-05): a pull request may skip them only through the `changes` job; a push to main, the weekly run and a
+// manual run always build them, and a release always builds and verifies all five platforms. Every runner is a named image, never -latest.
+test('macOS is skipped only on a pull request that cannot change the program; releases build every platform on named images', () => {
+  const ci = jobs(read('ci.yml'));
+  assert.match(ci['build-macos'], /^    if: needs\.changes\.outputs\.macos == 'true'$/m);
+  assert.match(ci['build-macos'], /runner: macos-26 \}/); assert.match(ci['build-macos'], /runner: macos-15-intel \}/);
+  assert.doesNotMatch(ci.build, /^    if:/m, 'the Windows and Linux builds always run');
+  assert.match(ci.changes, /if \[ "\$EVENT_NAME" != 'pull_request' \]; then\n\s+echo "macos=true"/, 'anything but a pull request builds macOS');
+  const release = jobs(read('release.yml'));
+  for (const job of ['build', 'verify-built']) {
+    assert.doesNotMatch(release[job], /^    if:/m, `release ${job} always runs`);
+    for (const platform of ['windows', 'macos', 'macos-intel', 'linux', 'linux-arm64']) assert.match(release[job], new RegExp(`platform: ${platform},`), `release ${job} builds ${platform}`);
+  }
+  for (const f of ['ci.yml', 'release.yml']) assert.doesNotMatch(read(f), /runner: [a-z]+-latest/, `${f}: a build runs on a -latest label`);
+});
