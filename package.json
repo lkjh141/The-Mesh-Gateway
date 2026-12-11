@@ -29,7 +29,7 @@
     "build": "node scripts/build-executable.mjs"
   },
   "dependencies": {
-    "mqtt": "5.16.1"
+    "mqtt": "5.17.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
